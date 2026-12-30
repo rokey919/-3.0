@@ -1,0 +1,4 @@
+*.ipa
+*.cin
+!Keyboard/liu.cin
+__pycache__/

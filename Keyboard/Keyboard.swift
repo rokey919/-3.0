@@ -72,7 +72,7 @@ struct Panel: View {
     }
     var body: some View {
         VStack(spacing: 6) {
-            Text("按鍵 \(state.presses)   文字通知  \(state.changes)     測試碼  \(state.match)")
+            Text("\(state.table.count)碼 按鍵 \(state.presses)   文字通知  \(state.changes)     測試碼  \(state.match)")
                 .font(.caption.monospacedDigit())
             HStack {
                 Text(state.code.isEmpty ? "米" : state.code.uppercased())

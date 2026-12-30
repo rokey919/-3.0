@@ -1,0 +1,8 @@
+米字 3.1  原生測試版
+保留 GitHub 原有的範例字表，私人字表永遠不要放在公開專案。把 App/MiKey.swift、Keyboard/Keyboard.swift、Engine.swift、project.yml 覆蓋至原 GitHub 儲存庫相同位置，提交後照原方法 Run workflow。README.md 為原 3.0 版流程，3.1 的四項自測使用固定資料，不檢查私人字庫。
+
+主程式：簽署安裝新版後點「匯入 LIU.CIN」，從檔案選取字表。貼入前請確認是 UTF-8 或 Big5 的 CIN 格式。點「點此接收實體鍵盤」，試打 pns 空白 gz 空白，數字 1–9 選字。只在主程式前景使用。此區不使用系統文字輸入框。匯入僅儲存在主程式內。
+
+螢幕鍵盤也要使用自己的字庫時：
+Windows 安裝含 tkinter 的 Python 3。解壓後雙擊 add_table.py 或在該資料夾執行 py add_table.py。依序選 GitHub 下載解壓後的 MiProbe-unsigned.ipa 與 LIU.CIN。原 IPA 旁會產生 MiProbe-personal.ipa，若已存在請先改名。工具不會上傳資料。用 Sideloadly 簽署新檔，保留鍵盤擴充。這個方式也可用於舊版未簽署 IPA，但只會更換字表，沒有 3.1 的實體按鍵試打。含私人字表的 IPA 請勿分享。更新字表需重做這一步。
+在備忘錄先斷開 K380s，切換米字鍵盤，確認上方組碼數量並試打非範例字。若 K380s 連線後鍵盤消失，3.1 仍無法在該 App 接管輸入。

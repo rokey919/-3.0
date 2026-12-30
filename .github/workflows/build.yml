@@ -1,0 +1,42 @@
+name: MiProbe 3 - Simulator
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate project
+        run: |
+          set -eu
+          brew install xcodegen
+          xcodegen generate
+      - name: Run iPhone simulator
+        run: bash simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Simulator-report
+          path: evidence/
+          retention-days: 3
+      - name: Build unsigned device package
+        run: |
+          set -eu
+          xcodebuild -project MiKey.xcodeproj -scheme MiKey -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/MiKey.app Payload/
+          ext=Payload/MiKey.app/PlugIns/MiKeyboard.appex
+          test -x "$ext/MiKeyboard"
+          test -s "$ext/liu.cin"
+          plutil -lint "$ext/Info.plist"
+          zip -qry MiProbe-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiProbe-unsigned
+          path: MiProbe-unsigned.ipa
+          retention-days: 3

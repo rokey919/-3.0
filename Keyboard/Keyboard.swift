@@ -1,82 +1,188 @@
 import UIKit
 import SwiftUI
 import GameController
+import Foundation
 
-// One explicit trial, scoped to one keyboard controller. No timers are used
-// to keep the extension alive. No text, key codes or host identifiers are logged.
+// Only the latest opt-in trial. Never capture the key, typed text or host app.
+private struct TrialSnapshot: Codable {
+    let id: UUID
+    let controller: UUID
+    let process: UUID
+    let start: Date
+    var stage = "已開始"
+    var hidden = false
+    var presses = 0
+    var changes = 0
+    var finished = false
+}
+
+private enum TrialCache {
+    static let process = UUID()
+    static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+        .first?.appendingPathComponent("MiTrial33.json")
+
+    static func read() throws -> TrialSnapshot? {
+        guard let file = file else { throw CocoaError(.fileReadUnknown) }
+        do {
+            let snapshot = try JSONDecoder().decode(TrialSnapshot.self, from: Data(contentsOf: file))
+            if Date().timeIntervalSince(snapshot.start) > 600 {
+                try FileManager.default.removeItem(at: file)
+                return nil
+            }
+            return snapshot
+        } catch let e as CocoaError where e.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    static func save(_ value: TrialSnapshot) throws {
+        guard let file = file else { throw CocoaError(.fileWriteUnknown) }
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try JSONEncoder().encode(value).write(to: file, options: .atomic)
+    }
+}
+
 final class RouteTrial: ObservableObject {
-    let instance = String(UUID().uuidString.prefix(5))
-    @Published var active = false
-    @Published var phase = "尚未測試"
-    @Published var visiblePresses = 0
-    @Published var hiddenPresses = 0
-    @Published var visibleChanges = 0
-    @Published var hiddenChanges = 0
-    @Published var sawKeyboard = false
-    @Published var didHide = false
-    private var deadline = Date.distantPast
-    private var generation = 0
+    private let controller = UUID()
+    var instance: String { String(controller.uuidString.prefix(5)) }
+    @Published private(set) var active = false
+    @Published private(set) var phase = "尚未測試"
+    @Published private(set) var status = ""
+    @Published private var sample: TrialSnapshot?
+    @Published private(set) var visiblePresses = 0
+    @Published private(set) var visibleChanges = 0
+    @Published private(set) var sawKeyboard = false
     private var transitioning = false
+
+    var detail: String {
+        guard let s = sample else { return "請先關閉 K380s 再開始" }
+        if s.controller != controller {
+            let label = s.process == TrialCache.process ? "同程序" : "不同程序"
+            return "前次 " + String(s.controller.uuidString.prefix(5)) + " · " + label + " · " + s.stage
+        }
+        return "顯示  按鍵 \(visiblePresses)  通知 \(visibleChanges)"
+    }
+
+    var result: String {
+        if !status.isEmpty { return status }
+        guard let s = sample else { return "只記次數，不記文字" }
+        guard s.hidden else { return "未記到隱藏，無法判定" }
+        let prefix = (s.controller != controller || !s.finished) ? "隱藏快照" : "隱藏"
+        return "\(prefix)  按鍵 \(s.presses)  通知 \(s.changes)"
+    }
 
     func start() {
         visiblePresses = 0
         visibleChanges = 0
-        hiddenPresses = 0
-        hiddenChanges = 0
         transitioning = false
-        didHide = false
         sawKeyboard = GCKeyboard.coalesced != nil
-        generation += 1
-        let step = generation
-        deadline = Date().addingTimeInterval(60)
+        let s = TrialSnapshot(id: UUID(), controller: controller, process: TrialCache.process, start: Date())
+        sample = s
         phase = "測試中"
+        status = ""
         active = true
+        do {
+            try TrialCache.save(s)
+            if try TrialCache.read()?.id != s.id { status = "無法核對紀錄，請截圖" }
+        } catch { status = "無法儲存，請拍下五碼" }
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
-            guard let self = self, self.generation == step, self.active else { return }
+            guard let self = self, self.sample?.id == s.id, self.active else { return }
             self.stop("已到時")
         }
+    }
+
+    private func persist() {
+        guard let s = sample, s.controller == controller, status.isEmpty else { return }
+        do {
+            // Do not revive an erased trial or overwrite a newer one.
+            guard try TrialCache.read()?.id == s.id else {
+                active = false
+                status = "原紀錄已變更，請重測"
+                phase = "已停止"
+                return
+            }
+            try TrialCache.save(s)
+        } catch { status = "無法更新紀錄，請截圖" }
     }
 
     func stop(_ reason: String) {
         active = false
         phase = reason
+        sample?.stage = reason
+        sample?.finished = true
+        persist()
+    }
+
+    func clear() {
+        active = false
+        sample = nil
+        phase = "尚未測試"
+        status = ""
+        sawKeyboard = false
+        if let file = TrialCache.file {
+            do { try FileManager.default.removeItem(at: file) }
+            catch let e as CocoaError where e.code == .fileNoSuchFile { return }
+            catch { status = "無法清除本機紀錄" }
+        }
     }
 
     private func live() -> Bool {
-        guard active else { return false }
-        guard Date() < deadline else { stop("已到時"); return false }
+        guard active, let s = sample, s.controller == controller else { return false }
+        let elapsed = Date().timeIntervalSince(s.start)
+        guard elapsed >= 0 && elapsed < 60 else { stop("已到時"); return false }
         return true
     }
 
     func willHide() {
-        if live() {
-            transitioning = true
-            if GCKeyboard.coalesced != nil { sawKeyboard = true }
-        }
+        guard live() else { return }
+        transitioning = true
+        if GCKeyboard.coalesced != nil { sawKeyboard = true }
+        sample?.stage = "將隱藏"
+        persist()
     }
 
     func disappeared() {
-        if live() {
-            didHide = true
-            transitioning = false
-        }
+        guard live() else { return }
+        sample?.hidden = true
+        sample?.stage = "已隱藏"
+        transitioning = false
+        persist()
     }
 
     func returning() {
-        if live() && didHide { stop("已返回") }
         transitioning = false
+        if active {
+            if live() && sample?.hidden == true { stop("已返回") }
+            return
+        }
+        // Restore a read-only snapshot. Never resume counting in another controller.
+        do {
+            guard let saved = try TrialCache.read() else {
+                if sample?.controller != controller { sample = nil; phase = "尚未測試" }
+                return
+            }
+            guard saved.controller != controller else { return }
+            sample = saved
+            sawKeyboard = false
+            status = ""
+            phase = saved.finished ? "前次紀錄" : "實例不同"
+        } catch { status = "無法讀取紀錄，請比對五碼" }
     }
 
     func changes() {
         guard live(), !transitioning else { return }
-        if didHide { hiddenChanges += 1 } else { visibleChanges += 1 }
+        if sample?.hidden == true {
+            sample?.changes += 1
+            persist()
+        } else { visibleChanges += 1 }
     }
 
-    // When hidden, count only and leave the event unmodified.
     func presses(_ count: Int) -> Bool {
         guard count > 0, live(), !transitioning else { return false }
-        if didHide {
-            hiddenPresses += count
+        if sample?.hidden == true {
+            sample?.presses += count
+            persist()
             return false
         }
         visiblePresses += count
@@ -208,13 +314,9 @@ struct Panel: View {
         VStack(spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("米字 3.2 · " + trial.instance + " · " + trial.phase)
-                    Text("顯示  按鍵 \(trial.visiblePresses)  通知 \(trial.visibleChanges)")
-                    if trial.didHide {
-                        Text("隱藏  按鍵 \(trial.hiddenPresses)  通知 \(trial.hiddenChanges)")
-                    } else {
-                        Text("未觀察到面板隱藏")
-                    }
+                    Text("米字 3.3 · " + trial.instance + " · " + trial.phase)
+                    Text(trial.detail)
+                    Text(trial.result)
                 }
                 .font(.caption.monospacedDigit())
                 .lineLimit(1).minimumScaleFactor(0.75)
@@ -226,7 +328,11 @@ struct Panel: View {
                         if trial.active { trial.stop("手動結束") } else { trial.start() }
                     }
                     .buttonStyle(.borderedProminent).tint(.teal)
-                    Text(trial.sawKeyboard ? "曾偵測到鍵盤" : "字表 \(state.table.count) 碼").font(.caption2)
+                    if !trial.active && trial.phase != "尚未測試" {
+                        Button("清除紀錄") { trial.clear() }.font(.caption).buttonStyle(.borderless)
+                    } else {
+                        Text(trial.sawKeyboard ? "曾偵測到鍵盤" : "字表 \(state.table.count) 碼").font(.caption2)
+                    }
                 }
             }.padding(.horizontal, 6)
             HStack {
